@@ -1,0 +1,11 @@
+services:
+  floci:
+    container_name: floci-terraform
+    image: floci/floci:latest
+    ports:
+      - "127.0.0.1:4566:4566"
+    environment:
+      - FLOCI_STORAGE_MODE=hybrid # Fast in-memory with async disk persistence
+    volumes:
+      - "./.floci:/app/data"
+      - "/var/run/docker.sock:/var/run/docker.sock" # Needed for Lambda, RDS, ECS, etc.

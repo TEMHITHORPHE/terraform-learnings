@@ -1,0 +1,5 @@
+.localstack
+.terraform
+.terraform.lock.hcl
+
+.floci
