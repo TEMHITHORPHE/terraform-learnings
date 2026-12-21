@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+
+# Wait for dpkg locks in case Floci's boot-time openssh/socat/curl setup is still running.
+apt-get update -y -o DPkg::Lock::Timeout=120
+apt-get install -y -o DPkg::Lock::Timeout=120 postgresql postgresql-contrib
+
+PG_VER="$(ls /etc/postgresql | sort -V | tail -n 1)"
+if ! pg_lsclusters -h | grep -q "^$${PG_VER}[[:space:]]\+main"; then
+  pg_createcluster "$${PG_VER}" main
+fi
+
+PG_CONF="/etc/postgresql/$${PG_VER}/main/postgresql.conf"
+PG_HBA="/etc/postgresql/$${PG_VER}/main/pg_hba.conf"
+
+# Required so Floci's alpine/socat sidecar can reach PostgreSQL over the container bridge IP.
+if grep -Eq "^[[:space:]]*#?[[:space:]]*listen_addresses[[:space:]]*=" "$${PG_CONF}"; then
+  sed -i -E "s|^[[:space:]]*#?[[:space:]]*listen_addresses[[:space:]]*=.*|listen_addresses = '*'|" "$${PG_CONF}"
+else
+  echo "listen_addresses = '*'" >> "$${PG_CONF}"
+fi
+
+# Allow password-authenticated remote connections (published port is loopback-bound on the host).
+if ! grep -Eq "^host[[:space:]]+all[[:space:]]+all[[:space:]]+0\.0\.0\.0/0[[:space:]]+scram-sha-256$" "$${PG_HBA}"; then
+  echo "host all all 0.0.0.0/0 scram-sha-256" >> "$${PG_HBA}"
+fi
+if ! grep -Eq "^host[[:space:]]+all[[:space:]]+all[[:space:]]+::/0[[:space:]]+scram-sha-256$" "$${PG_HBA}"; then
+  echo "host all all ::/0 scram-sha-256" >> "$${PG_HBA}"
+fi
+
+# Default Floci EC2 containers run `tail -f /dev/null` as PID 1 (no systemd),
+# so use pg_ctlcluster instead of systemctl. Detach stdio so background postgres
+# workers do not keep Floci's docker exec UserData stream open.
+pg_ctlcluster "$${PG_VER}" main restart </dev/null >/var/log/postgresql-boot.log 2>&1
+
+READY=0
+for _ in $(seq 1 30); do
+  if pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
+    READY=1
+    break
+  fi
+  sleep 1
+done
+
+if [ "$${READY}" -ne 1 ]; then
+  echo "ERROR: PostgreSQL did not become ready within 30 seconds" >&2
+  cat /var/log/postgresql-boot.log >&2 || true
+  exit 1
+fi
+
+DB_NAME='${db_name}'
+DB_USER='${db_user}'
+DB_PASSWORD='${db_password}'
+
+DB_NAME_SQL="$${DB_NAME//\'/\'\'}"
+DB_USER_SQL="$${DB_USER//\'/\'\'}"
+DB_PASSWORD_SQL="$${DB_PASSWORD//\'/\'\'}"
+
+su - postgres -c "psql -v ON_ERROR_STOP=1" <<EOSQL
+DO \$\$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '$${DB_USER_SQL}') THEN
+    EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L', '$${DB_USER_SQL}', '$${DB_PASSWORD_SQL}');
+  ELSE
+    EXECUTE format('ALTER ROLE %I WITH LOGIN PASSWORD %L', '$${DB_USER_SQL}', '$${DB_PASSWORD_SQL}');
+  END IF;
+END
+\$\$;
+SELECT format('CREATE DATABASE %I OWNER %I', '$${DB_NAME_SQL}', '$${DB_USER_SQL}')
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '$${DB_NAME_SQL}')\gexec
+EOSQL
+
+echo "PostgreSQL $${PG_VER} is ready with database '$${DB_NAME}' and user '$${DB_USER}'."

@@ -3,9 +3,35 @@ services:
     container_name: floci-terraform
     image: floci/floci:latest
     ports:
+      # Bound to 127.0.0.1 so Floci also restricts spawned EC2 SSH (2200-2299)
+      # and Security Group socat ports (30000-30999) to 127.0.0.1.
+      # NOTE: Do NOT map 2200-2299 or 30000-30999 here — Docker binds those
+      # directly on the host for spawned EC2/socat containers via docker.sock.
+      # See README-floci.md for full details.
       - "127.0.0.1:4566:4566"
     environment:
+      - FLOCI_DEFAULT_REGION=us-east-1
       - FLOCI_STORAGE_MODE=hybrid # Fast in-memory with async disk persistence
+      # --- EC2 execution & networking (macOS M1 + OrbStack) ---
+      - FLOCI_SERVICES_EC2_ENABLED=true
+      - FLOCI_SERVICES_EC2_MOCK=false
+      # Set explicitly when Floci runs in a container: reports 127.0.0.1 as PublicIpAddress
+      # so host clients connect reliably via published host ports (see README-floci.md).
+      - FLOCI_SERVICES_EC2_CONTAINER_IPS_ROUTABLE=false
+      # Publishes CIDR-sourced Security Group TCP ingress rules (e.g. Postgres 5432)
+      # on the host via alpine/socat sidecars in the 30000-30999 range.
+      - FLOCI_SERVICES_EC2_PUBLISH_SECURITY_GROUP_PORTS=true
+      - FLOCI_SERVICES_EC2_APP_PORT_RANGE_START=30000
+      - FLOCI_SERVICES_EC2_APP_PORT_RANGE_END=30999
+      - FLOCI_SERVICES_EC2_SSH_PORT_RANGE_START=2200
+      - FLOCI_SERVICES_EC2_SSH_PORT_RANGE_END=2299
+      # Back each VPC with a Docker bridge network (note: OrbStack does not enforce
+      # DOCKER-ISOLATION-STAGE across bridges; see README-floci.md).
+      - FLOCI_SERVICES_EC2_VPC_NETWORKS_ENABLED=true
+      # Keep false on OrbStack unless you need systemd cloud-image AMIs or mounted
+      # EBS loop block devices (/dev/xvdf), as privileged guests share OrbStack's Linux VM kernel.
+      - FLOCI_SERVICES_EC2_ALLOW_PRIVILEGED_INSTANCES=false
+      - FLOCI_SERVICES_EC2_INSTANCE_RESOURCE_LIMITS=true
     volumes:
       - "./.floci:/app/data"
-      - "/var/run/docker.sock:/var/run/docker.sock" # Needed for Lambda, RDS, ECS, etc.
+      - "/var/run/docker.sock:/var/run/docker.sock" # Required for EC2, Lambda, RDS, ECS, etc.

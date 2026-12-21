@@ -1,5 +1,10 @@
 .localstack
 .terraform
 .terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfvars
 
 .floci
+.ssh/
+*.pem
