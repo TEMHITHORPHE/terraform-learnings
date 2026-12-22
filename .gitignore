@@ -8,3 +8,5 @@
 .floci
 .ssh/
 *.pem
+*.sql
+*.sql.gz

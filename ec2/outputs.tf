@@ -52,3 +52,8 @@ output "check_bootstrap_log_command" {
   description = "Command to inspect PostgreSQL UserData bootstrap output inside the EC2 container."
   value       = "docker exec $(docker ps -qf \"label=io.floci.resource-id=${aws_instance.postgres.id}\") cat /var/log/cloud-init-output.log"
 }
+
+output "import_sql_command" {
+  description = "Command (from ec2/) to import a .sql or .sql.gz dump into PostgreSQL after bootstrap."
+  value       = "./scripts/import-sql.sh ./b2b_invoices.sql"
+}
